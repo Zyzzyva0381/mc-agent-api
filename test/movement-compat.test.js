@@ -8,7 +8,7 @@ const registry = require('prismarine-registry')
 const injectPhysics = require('mineflayer/lib/plugins/physics')
 const { Vec3 } = require('vec3')
 const { Physics } = require('prismarine-physics')
-const { installMovementCompatibility, installCollisionEpsilon, installEffectLifecycle } = require('../src/movement-compat')
+const { installMovementCompatibility, installCollisionEpsilon, installEffectLifecycle, installOxygenFix } = require('../src/movement-compat')
 const { hasLocalPhysicsChunks } = require('../src/session')
 
 function fixture(version = '1.21.11') {
@@ -242,4 +242,42 @@ test('effect lifecycle counts down finite durations, respects TPS grace window, 
   // Infinite effect remains untouched even after hundreds of ticks
   for (let i = 0; i < 300; i++) bot.emit('physicsTick')
   assert.equal(bot.entity.effects[16].duration, -1)
+})
+
+test('oxygen fix ignores nearby entity air_supply metadata and tracks only bot own oxygen', () => {
+  const bot = fixture()
+  // Simulate Mineflayer 4.39 entities.js buggy listener registered before installMovementCompatibility
+  bot._client.on('entity_metadata', packet => {
+    const air = packet.metadata.find(m => m.key === 1)
+    if (air != null) {
+      bot.oxygenLevel = Math.round(air.value / 15)
+      bot.emit('breath')
+    }
+  })
+  installMovementCompatibility(bot)
+
+  // Starts at full oxygen (20)
+  assert.equal(bot.oxygenLevel, 20)
+
+  // Nearby axolotl (6000 -> 400), dolphin (4800 -> 320), suffocating cod (0 -> 0) must NOT corrupt bot.oxygenLevel
+  bot._client.emit('entity_metadata', { entityId: 99, metadata: [{ key: 1, value: 6000 }] })
+  assert.equal(bot.oxygenLevel, 20)
+  bot._client.emit('entity_metadata', { entityId: 100, metadata: [{ key: 1, value: 4800 }] })
+  assert.equal(bot.oxygenLevel, 20)
+  bot._client.emit('entity_metadata', { entityId: 101, metadata: [{ key: 1, value: 0 }] })
+  assert.equal(bot.oxygenLevel, 20)
+
+  // Bot's own entity_metadata updates oxygen accurately (including -1 when drowning)
+  bot._client.emit('entity_metadata', { entityId: bot.entity.id, metadata: [{ key: 1, value: 150 }] })
+  assert.equal(bot.oxygenLevel, 10)
+  bot._client.emit('entity_metadata', { entityId: bot.entity.id, metadata: [{ key: 1, value: -20 }] })
+  assert.equal(bot.oxygenLevel, -1)
+
+  // Foreign entity while bot is drowning still cannot overwrite -1
+  bot._client.emit('entity_metadata', { entityId: 99, metadata: [{ key: 1, value: 6000 }] })
+  assert.equal(bot.oxygenLevel, -1)
+
+  // Respawn resets oxygen to 20
+  bot.emit('respawn')
+  assert.equal(bot.oxygenLevel, 20)
 })

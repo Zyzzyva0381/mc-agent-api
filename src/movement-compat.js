@@ -162,14 +162,51 @@ function installTeleportVelocity(bot) {
   })
 }
 
+function installOxygenFix(bot, airKey = 1) {
+  const client = bot._client
+  let ownOxygen = Number.isFinite(bot.oxygenLevel) ? bot.oxygenLevel : 20
+  let ignoreWrite = false
+
+  // Mineflayer 4.39 entities.js updates bot.oxygenLevel whenever ANY entity sends air_supply
+  // metadata (missing `entity === bot.entity`), so nearby aquatic mobs like axolotls (6000 -> 400)
+  // or dolphins (4800 -> 320) overwrite the bot's oxygenLevel.
+  Object.defineProperty(bot, 'oxygenLevel', {
+    configurable: true,
+    enumerable: true,
+    get () { return ownOxygen },
+    set (value) {
+      if (!ignoreWrite && Number.isFinite(value)) ownOxygen = value
+    }
+  })
+
+  const reset = () => { ownOxygen = 20 }
+  bot.on('login', reset)
+  bot.on('respawn', reset)
+
+  client.prependListener('entity_metadata', packet => {
+    const isSelf = !!bot.entity && packet.entityId === bot.entity.id
+    ignoreWrite = !isSelf
+    if (isSelf && Array.isArray(packet.metadata)) {
+      const entry = packet.metadata.find(m => m.key === airKey)
+      if (entry && Number.isFinite(entry.value)) ownOxygen = Math.round(entry.value / 15)
+    }
+  })
+  client.on('entity_metadata', () => { ignoreWrite = false })
+}
+
 function installMovementCompatibility(bot) {
   installCollisionEpsilon()
   installEffectLifecycle(bot)
   const data = require('minecraft-data')(bot.version)
-  if (!data) return
+  if (!data) {
+    installOxygenFix(bot, 1)
+    return
+  }
+  const airKey = data.entitiesByName.player?.metadataKeys?.indexOf('air_supply')
+  installOxygenFix(bot, airKey >= 0 ? airKey : 1)
   installFishingPull(bot, data.entitiesByName.fishing_bobber)
   const positionFields = data.protocol.play.toClient.types.packet_position?.[1]
   if (positionFields?.some(field => field.name === 'dx')) installTeleportVelocity(bot)
 }
 
-module.exports = { installMovementCompatibility, installCollisionEpsilon, installEffectLifecycle }
+module.exports = { installMovementCompatibility, installCollisionEpsilon, installEffectLifecycle, installOxygenFix }
