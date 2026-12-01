@@ -3326,6 +3326,14 @@ const api = {
       if (!table) fail('need_crafting_table', `${item} needs a crafting table within 32 blocks`)
       await goNear(s, table.position, 3)
     }
+    // Bed recipes have many plank variants. The recipe-book display ID need
+    // not select the variant in our inventory. Use the already available
+    // stock-filtered manual recipe exactly once, before any book request.
+    // This avoids retrying an ambiguous server-side crafting result.
+    if (item.endsWith('_bed') && (s.bot.recipesFor(it.id, null, 1, table) || []).length) {
+      const manual = await craftManually(s, it, count, table, known)
+      return { ...manual, method: 'manual_inventory_recipe' }
+    }
     if (!entries.length) return await craftManually(s, it, count, table, known)
     const before = invCounts(s.bot)[item] || 0
     let made = 0
