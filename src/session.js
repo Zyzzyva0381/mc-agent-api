@@ -3319,12 +3319,18 @@ const api = {
       ['crafting_shaped', 'crafting_shapeless'].includes(r.display?.type) &&
       r.display?.data?.result?.data?.itemId === it.id
     )
-    const needsTable = !s.bot.recipesAll(it.id, null, null).length
+    // 像床（染色 2×2 vs 制作 3×3）、金属锭（块拆锭 2×2 vs 粒/碎片合成 3×3）等物品同时存在 2×2 与 3×3 配方。
+    // 只有背包确实能走 2×2 配方时才免工作台；否则需要工作台（若仅含混色木板等 tag 配方，有工作台也优先走工作台）。
+    const noTableRecipes = s.bot.recipesAll(it.id, null, null)
+    const hasTableOnlyRecipe = known.length > noTableRecipes.length
+    const canCraft2x2 = noTableRecipes.length > 0 && (s.bot.recipesFor(it.id, null, 1, null) || []).length > 0
+    const mustUseTable = !noTableRecipes.length || (hasTableOnlyRecipe && !canCraft2x2 && (s.bot.recipesFor(it.id, null, 1, true) || []).length > 0)
+    const wantTable = mustUseTable || (hasTableOnlyRecipe && !canCraft2x2)
     let table = null
-    if (needsTable) {
+    if (wantTable) {
       table = nearestBlockOf(s, ['crafting_table'], 32)
-      if (!table) fail('need_crafting_table', `${item} needs a crafting table within 32 blocks`)
-      await goNear(s, table.position, 3)
+      if (!table && mustUseTable) fail('need_crafting_table', `${item} needs a crafting table within 32 blocks`)
+      if (table) await goNear(s, table.position, 3)
     }
     if (!entries.length) return await craftManually(s, it, count, table, known)
     const before = invCounts(s.bot)[item] || 0
@@ -3362,6 +3368,11 @@ const api = {
     if (s.interruptedBy || !s.alive) return made > 0 ? { crafted: item, gained: made, used_table: !!table, inventory: invCounts(s.bot) } : {}
     if (full) failInventoryFull(s, item, made)
     if (made <= 0) {
+      // 配方书未出产物（例如只解锁了染色/拆块等其他变体）时零成品产出、无重复合成风险；
+      // 若背包确有满足当前窗口尺寸的已知配方，回退一次手动摆放合成。
+      if ((s.bot.recipesFor(it.id, null, 1, table) || []).length) {
+        return await craftManually(s, it, count, table, known)
+      }
       const r = known[0]
       const needs = {}
       for (const d of (r.delta || [])) if (d.count < 0) { const n = s.mcData.items[d.id].name; needs[n] = (needs[n] || 0) - d.count }
