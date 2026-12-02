@@ -1179,24 +1179,59 @@ function itemEnchantments (item) {
   return Array.isArray(raw) ? raw : []
 }
 
+const DIG_TOOL_RE = /_(pickaxe|axe|shovel|hoe|sword)$|^shears$/
+
+function compareHarvestTools (a, b, block, effects, heldItem) {
+  const aCan = !block.harvestTools || !!block.harvestTools[a.type]
+  const bCan = !block.harvestTools || !!block.harvestTools[b.type]
+  if (aCan !== bCan) return bCan ? 1 : -1
+  const aTime = block.digTime(a.type, false, false, false, itemEnchantments(a), effects)
+  const bTime = block.digTime(b.type, false, false, false, itemEnchantments(b), effects)
+  if (aTime !== bTime) return aTime - bTime
+  // 同速优先保留当前主手，避免背包前槽位的同级工具覆盖显式装备的工具（如精准采集/时运）
+  const aHeld = sameItemInstance(a, heldItem) ? 1 : 0
+  const bHeld = sameItemInstance(b, heldItem) ? 1 : 0
+  if (aHeld !== bHeld) return bHeld - aHeld
+  const durDiff = weaponDurabilityLeft(b) - weaponDurabilityLeft(a)
+  if (durDiff !== 0) return durDiff
+  return 0
+}
+
 // 1.21 物品组件附魔版 bestHarvestTool：mineflayer-pathfinder 原版只读旧 nbt.Enchantments（1.21 上恒为空），
 // 导致效率 V 铁镐输给排在前面的白板铁镐。这里直接用组件附魔算 digTime。
 function selectBestHarvestTool (bot, block) {
   const availableTools = bot.inventory.items()
+  if (!availableTools.length) return null
   const effects = bot.entity?.effects || {}
-  let fastest = Number.MAX_VALUE
-  let bestCanHarvest = false
-  let bestTool = null
-  for (const tool of availableTools) {
-    const canHarvest = !block.harvestTools || !!block.harvestTools[tool.type]
-    const digTime = block.digTime(tool.type, false, false, false, itemEnchantments(tool), effects)
-    if ((canHarvest && !bestCanHarvest) || (canHarvest === bestCanHarvest && digTime < fastest)) {
-      fastest = digTime
-      bestCanHarvest = canHarvest
-      bestTool = tool
+  const held = bot.heldItem || null
+  let bestTool = availableTools[0]
+  for (let i = 1; i < availableTools.length; i++) {
+    if (compareHarvestTools(availableTools[i], bestTool, block, effects, held) < 0) {
+      bestTool = availableTools[i]
     }
   }
   return bestTool
+}
+
+function selectDigTool (bot, block, toolOpt) {
+  const held = bot.heldItem || null
+  if (toolOpt === 'hand') return { item: held, equip: false, unequip: false }
+  if (toolOpt === undefined || toolOpt === 'auto') {
+    const best = selectBestHarvestTool(bot, block)
+    const tool = best && DIG_TOOL_RE.test(best.name) ? best : null
+    if (!tool) return { item: null, equip: false, unequip: !!held }
+    if (sameItemInstance(tool, held)) return { item: held, equip: false, unequip: false }
+    return { item: tool, equip: true, unequip: false }
+  }
+  if (held && held.name === toolOpt) return { item: held, equip: false, unequip: false }
+  const effects = bot.entity?.effects || {}
+  const matches = bot.inventory.items().filter(i => i.name === toolOpt)
+  if (!matches.length) fail('missing_item', `no ${toolOpt} in inventory`, { inventory: invCounts(bot) })
+  let picked = matches[0]
+  for (let i = 1; i < matches.length; i++) {
+    if (compareHarvestTools(matches[i], picked, block, effects, held) < 0) picked = matches[i]
+  }
+  return { item: picked, equip: !sameItemInstance(picked, held), unequip: false }
 }
 
 const WEAPON_BASE_DAMAGE = {
@@ -3117,8 +3152,12 @@ const api = {
       ...(pathRes && pathRes.partial ? { partial: true } : {})
     }
   },
-  async dig(s, { x, y, z, collect = true }) {
+  async dig(s, { x, y, z, collect = true, tool: toolArg }) {
     if (!s.bot) fail('not_connected', 'bot not connected')
+    if (toolArg !== undefined && (typeof toolArg !== 'string' || !toolArg.trim())) {
+      fail('bad_args', 'tool must be a non-empty string')
+    }
+    const toolOpt = toolArg === undefined ? undefined : toolArg.trim()
     const p = new Vec3(
       strictCoordinate(x, 'x', 'dig'),
       strictCoordinate(y, 'y', 'dig'),
@@ -3130,14 +3169,16 @@ const api = {
       if (block.name.endsWith('air')) fail('nothing_to_dig', `block at ${p} is ${block.name}`)
     }
     if (!block.diggable) fail('undiggable', `${block.name} is not diggable`)
+    // 指定具体工具时先校验背包里确有该物品，避免先跑过去才报 missing_item
+    if (toolOpt && toolOpt !== 'auto' && toolOpt !== 'hand') selectDigTool(s.bot, block, toolOpt)
     await goNear(s, p, 3.5, 60000, 5.0)
-    const best = selectBestHarvestTool(s.bot, block)
-    const tool = best && /_(pickaxe|axe|shovel|hoe|sword)$|^shears$/.test(best.name) ? best : null
-    if (tool) await s.bot.equip(tool, 'hand')
+    const chosen = selectDigTool(s.bot, block, toolOpt)
+    if (chosen.equip && chosen.item) await s.bot.equip(chosen.item, 'hand')
     // 空手挖：背包没有空格时 mineflayer 的 unequip('hand') 会把手上整组扔到地上（实测 64 钻石），这时就拿着它挖
-    else if (s.bot.heldItem && s.bot.inventory.emptySlotCount() > 0) await s.bot.unequip('hand')
+    else if (chosen.unequip && s.bot.heldItem && s.bot.inventory.emptySlotCount() > 0) await s.bot.unequip('hand')
     if (!s.bot.canDigBlock(block)) fail('out_of_reach', `cannot reach ${block.name} at ${p}`, { pos: fmt(s.bot.entity.position) })
-    const harvestable = !block.harvestTools || Object.keys(block.harvestTools).some(id => s.bot.inventory.items().some(i => i.type === +id))
+    const usedTool = chosen.equip ? chosen.item : (s.bot.heldItem || null)
+    const harvestable = !block.harvestTools || !!(usedTool && block.harvestTools[usedTool.type])
     const before = invCounts(s.bot)
     for (let i = 0; i < 20 && !s.bot.entity.onGround; i++) await sleep(50)
     // mineflayer 挖完会先把本地方块改成空气（客户端预测），服务端拒绝时只回 ack、不发方块更新，
@@ -3175,7 +3216,7 @@ const api = {
     if (collect) await collectDrops(s, p)
     const gained = {}
     for (const [k, v] of Object.entries(invCounts(s.bot))) if (v > (before[k] || 0)) gained[k] = v - (before[k] || 0)
-    return { dug: block.name, dig_ms: digMs, tool: tool ? tool.name : 'hand', gained, ...(harvestable ? {} : { warning: 'no proper tool: block drops nothing' }) }
+    return { dug: block.name, dig_ms: digMs, tool: usedTool ? usedTool.name : 'hand', gained, ...(harvestable ? {} : { warning: 'no proper tool: block drops nothing' }) }
   },
   async place(s, { item, x, y, z }) {
     if (!s.bot) fail('not_connected', 'bot not connected')
@@ -4221,4 +4262,4 @@ function readinessError(session) {
 // window_view 会走路并打开界面，要占动作锁，所以不放进只读集合
 const READONLY = new Set(['status', 'inventory', 'find_blocks', 'get_entities', 'events', 'advancements', 'get_block', 'get_section', 'stop', 'connect', 'disconnect', 'posture', 'look'])
 
-module.exports = { configure, Session, sessions, api, READONLY, ApiError, fail, fmt, log, sleep, patchBrokenPickaxeMaterials, scanExposed, readSectionExposed, createSafeGoto, createMovements, selectBestHarvestTool, weaponScore, compareWeapons, selectAttackWeapon, hasLocalPhysicsChunks, readinessError }
+module.exports = { configure, Session, sessions, api, READONLY, ApiError, fail, fmt, log, sleep, patchBrokenPickaxeMaterials, scanExposed, readSectionExposed, createSafeGoto, createMovements, selectBestHarvestTool, selectDigTool, weaponScore, compareWeapons, selectAttackWeapon, hasLocalPhysicsChunks, readinessError }

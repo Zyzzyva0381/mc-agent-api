@@ -428,13 +428,20 @@ POST /move_to  {"x": 200, "z": -300, "allow_partial": true}
 
 ```
 POST /dig  {"pos": [100, 64, -200], "collect": true}
+POST /dig  {"pos": [100, 64, -200], "tool": "hand"}
+POST /dig  {"pos": [100, 64, -200], "tool": "shears"}
+POST /dig  {"pos": [100, 64, -200], "tool": "diamond_pickaxe"}
 ```
 
 ```json
 {"ok": true, "result": {"dug": "stone", "dig_ms": 1150, "tool": "stone_pickaxe", "gained": {"cobblestone": 1}, "sneaked": false}}
 ```
 
-`gained` 是"物品名 → 数量"的对象。没有合适工具时会附 `warning`。
+- `tool`（默认 `"auto"`）：控制挖掘前主手工具的选择策略（与 `/attack` 的 `weapon` 对齐）：
+  - `"auto"`（或不传）：从背包自动选取可采集且挖掘最快的工具（含 1.21 组件附魔如效率）；同速时**优先保留当前主手已装备的工具**（避免覆盖显式装备的精准采集/时运工具），其次比较剩余耐久；无需专用工具时若背包有空槽则切空手；
+  - `"hand"`：严格保留当前主手物品（含空手、或提前通过 `/equip` 装备的特定附魔工具），不自动切换；
+  - 具体物品名（如 `"shears"`、`"diamond_pickaxe"`、`"iron_axe"`）：若当前主手已是该物品则保留该实例，否则从背包选择最优同款装备；背包中不存在时在寻路前直接返回 `missing_item`。
+- `gained` 是"物品名 → 数量"的对象。实际使用的工具无法采集该方块时会附 `warning`。
 
 目标不在眼睛 5 格内时会先走过去（包括斜下方、要下到槽里才够得着的方块）；走到了还够不着返回 `out_of_reach`（附 `pos`）。
 
