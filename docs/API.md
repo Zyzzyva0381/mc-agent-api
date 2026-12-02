@@ -292,6 +292,39 @@ POST /get_block  {"pos": [100, 64, -200]}
 
 `not_loaded` 表示该区块还没加载，等一会儿重试；坐标缺失/不是数字（`{}`、`{"pos":[8,99]}`、`{"x":"abc"}`）返回 `bad_args`。
 
+### 3.4.1 批量查询区块段（16×16×16）
+
+```
+POST /get_section  {}
+POST /get_section  {"cx": 6, "cy": 4, "cz": -13}
+POST /get_section  {"pos": [100, 64, -200], "encoding": "rle"}
+```
+
+纯只读，直接从 bot 本地已加载区块缓存返回指定 `16×16×16` 区块段（不向游戏服发包，也不占动作锁）。
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `cx` / `cy` / `cz` | 无 | 整数区块段坐标（原点为 `[cx*16, cy*16, cz*16]`），与 `x`/`y`/`z`/`pos` 二选一 |
+| `x` / `y` / `z` 或 `pos` | 无 | 世界方块坐标，自动换算为所在区块段 `floor(v / 16)`；全部省略 `{}` 时查询 bot 当前所在区块段 |
+| `encoding` | `"rle"` | `"rle"` 返回游程编码 `[[paletteIdx, runLen], ...]`（推荐，通常仅几 KB）；`"flat"` 返回长度 4096 的调色板索引数组 |
+
+```json
+{"ok": true, "result": {
+  "section": [6, 4, -13],
+  "origin": [96, 64, -208],
+  "size": [16, 16, 16],
+  "order": "yzx",
+  "encoding": "rle",
+  "palette": ["occluded", "stone", "air"],
+  "data": [[0, 1792], [1, 256], [2, 2048]],
+  "stats": {"visible": 2304, "occluded": 1792, "runs": 3}
+}}
+```
+
+- **索引顺序（`order: "yzx"`）**：`index = (dy << 8) | (dz << 4) | dx`（`dx, dy, dz ∈ 0..15`），对应世界坐标 `[origin[0] + dx, origin[1] + dy, origin[2] + dz]`。
+- **防矿透口径（与 `/find_blocks` 一致）**：返回空气、透明/无碰撞箱方块，以及至少一面邻接空气或透明方块的暴露实心方块；六面均被不透明实心方块包裹的埋藏格统一返回 `"occluded"`（未加载的相邻区块边缘按不透明保守处理）。
+- **边界与限流**：仅支持 bot 周围 8 区块内已加载区块段（超出范围报 `out_of_range`，未加载报 `not_loaded`，`cy` 越界报 `bad_args`）；单 bot 限流 20 次/秒（超限返回 `rate_limited` 与 `retry_after_ms`）。
+
 ### 3.5 查找实体
 
 ```

@@ -1494,6 +1494,12 @@ function strictCoordinate (value, axis, label = 'operation') {
   return value
 }
 
+function strictInteger (value, axis, label = 'operation') {
+  const n = strictCoordinate(value, axis, label)
+  if (!Number.isInteger(n)) fail('bad_args', `${label} requires an integer ${axis} coordinate`)
+  return n
+}
+
 function movementCoordinate(value, axis) {
   return strictCoordinate(value, axis, 'move_to')
 }
@@ -1909,6 +1915,152 @@ async function scanExposed(s, radius, want, max) {
   if (out.length > max) out.length = max
   for (let i = 0; i < out.length; i++) out[i][3] = Math.sqrt(out[i][3])
   return out
+}
+
+const MAX_SECTION_RANGE = 8
+const SECTION_RATE_WINDOW_MS = 1000
+const SECTION_RATE_MAX = 20
+
+// 读取单个 16×16×16 区块段（纯客户端内存，不发游戏服协议包），按与 find_blocks 完全一致的暴露口径脱敏：
+// 空气/透明/无碰撞箱方块与至少一面暴露的实心方块返回真实方块名，六面被不透明实心方块包裹的埋藏格统一返回 "occluded"。
+function readSectionExposed (s, cx, cy, cz, { encoding = 'rle' } = {}) {
+  const bot = s.bot
+  const world = bot.world
+  const col = world && typeof world.getColumn === 'function' ? world.getColumn(cx, cz) : null
+  if (!col) fail('not_loaded', `chunk (${cx}, ${cz}) not loaded`)
+
+  const see = seeThroughTable(s.mcData)
+  const stateBlock = s.mcData.blocksByStateId
+  const minY = typeof bot.game?.minY === 'number' ? bot.game.minY : -64
+  const height = typeof bot.game?.height === 'number' ? bot.game.height : 384
+  const maxY = minY + height - 1
+  const originX = cx * 16
+  const originY = cy * 16
+  const originZ = cz * 16
+
+  // 全空气 / 单值透明区块段 O(1) 快路径
+  if (Array.isArray(col.sections)) {
+    const colMinY = typeof col.minY === 'number' ? col.minY : minY
+    const secIdx = Math.floor((originY - colMinY) / 16)
+    if (secIdx >= 0 && secIdx < col.sections.length) {
+      const sec = col.sections[secIdx]
+      const singleVal = !sec ? 0 : (sec.data && !Array.isArray(sec.data.palette) && typeof sec.data.value === 'number' ? sec.data.value : -1)
+      if (singleVal >= 0 && see[singleVal] === 1) {
+        const name = stateBlock[singleVal]?.name || 'air'
+        const data = encoding === 'flat' ? new Array(4096).fill(0) : [[0, 4096]]
+        return {
+          section: [cx, cy, cz],
+          origin: [originX, originY, originZ],
+          size: [16, 16, 16],
+          order: 'yzx',
+          encoding,
+          palette: [name],
+          data,
+          stats: encoding === 'rle' ? { visible: 4096, occluded: 0, runs: 1 } : { visible: 4096, occluded: 0 }
+        }
+      }
+    }
+  }
+
+  const tmp = { x: 0, y: 0, z: 0 }
+  const sids = new Int32Array(4096)
+  for (let dy = 0; dy < 16; dy++) {
+    tmp.y = originY + dy
+    const yOff = dy << 8
+    for (let dz = 0; dz < 16; dz++) {
+      tmp.z = dz
+      const yzOff = yOff | (dz << 4)
+      for (let dx = 0; dx < 16; dx++) {
+        tmp.x = dx
+        sids[yzOff | dx] = col.getBlockStateId(tmp)
+      }
+    }
+  }
+
+  // 预取 4 个水平相邻区块列（未加载视为不透明，避免在已加载边缘泄露埋藏方块）
+  const colXM = world.getColumn(cx - 1, cz) || null
+  const colXP = world.getColumn(cx + 1, cz) || null
+  const colZM = world.getColumn(cx, cz - 1) || null
+  const colZP = world.getColumn(cx, cz + 1) || null
+  const colOpen = (c, lx, wy, lz) => {
+    if (!c) return false
+    tmp.x = lx; tmp.y = wy; tmp.z = lz
+    const v = c.getBlockStateId(tmp)
+    return v >= 0 && see[v] === 1
+  }
+
+  const palette = []
+  const paletteIdx = new Map()
+  const idxOf = (name) => {
+    let i = paletteIdx.get(name)
+    if (i === undefined) {
+      i = palette.length
+      palette.push(name)
+      paletteIdx.set(name, i)
+    }
+    return i
+  }
+
+  const flat = encoding === 'flat' ? new Array(4096) : null
+  const runs = encoding === 'rle' ? [] : null
+  let visible = 0
+  let occluded = 0
+  let curPi = -1
+  let curLen = 0
+
+  for (let dy = 0; dy < 16; dy++) {
+    const wy = originY + dy
+    const yOff = dy << 8
+    for (let dz = 0; dz < 16; dz++) {
+      const yzOff = yOff | (dz << 4)
+      for (let dx = 0; dx < 16; dx++) {
+        const idx = yzOff | dx
+        const v = sids[idx]
+        let name
+        if (v >= 0 && see[v] === 1) {
+          name = stateBlock[v]?.name || 'air'
+          visible++
+        } else {
+          const exposed =
+            (dx > 0 ? (sids[idx - 1] >= 0 && see[sids[idx - 1]] === 1) : colOpen(colXM, 15, wy, dz)) ||
+            (dx < 15 ? (sids[idx + 1] >= 0 && see[sids[idx + 1]] === 1) : colOpen(colXP, 0, wy, dz)) ||
+            (dz > 0 ? (sids[idx - 16] >= 0 && see[sids[idx - 16]] === 1) : colOpen(colZM, dx, wy, 15)) ||
+            (dz < 15 ? (sids[idx + 16] >= 0 && see[sids[idx + 16]] === 1) : colOpen(colZP, dx, wy, 0)) ||
+            (dy > 0 ? (sids[idx - 256] >= 0 && see[sids[idx - 256]] === 1) : (wy > minY && colOpen(col, dx, wy - 1, dz))) ||
+            (dy < 15 ? (sids[idx + 256] >= 0 && see[sids[idx + 256]] === 1) : (wy >= maxY || colOpen(col, dx, wy + 1, dz)))
+          if (exposed) {
+            name = (v >= 0 && stateBlock[v]?.name) || 'unknown'
+            visible++
+          } else {
+            name = 'occluded'
+            occluded++
+          }
+        }
+        const pi = idxOf(name)
+        if (flat) {
+          flat[idx] = pi
+        } else if (pi === curPi) {
+          curLen++
+        } else {
+          if (curLen > 0) runs.push([curPi, curLen])
+          curPi = pi
+          curLen = 1
+        }
+      }
+    }
+  }
+  if (runs && curLen > 0) runs.push([curPi, curLen])
+
+  return {
+    section: [cx, cy, cz],
+    origin: [originX, originY, originZ],
+    size: [16, 16, 16],
+    order: 'yzx',
+    encoding,
+    palette,
+    data: flat || runs,
+    stats: runs ? { visible, occluded, runs: runs.length } : { visible, occluded }
+  }
 }
 
 function isExposed(s, p) {
@@ -2801,6 +2953,59 @@ const api = {
     if (!b) fail('not_loaded', 'chunk not loaded')
     const props = blockProps(b)
     return { name: b.name, pos: [Math.floor(bx), Math.floor(by), Math.floor(bz)], properties: props, ...cropInfo(s, b, props), diggable: b.diggable, hardness: b.hardness, harvest_tool_ok: s.bot.canDigBlock(b) }
+  },
+  async get_section(s, { cx, cy, cz, x, y, z, encoding = 'rle' } = {}) {
+    if (!s.bot || !s.bot.entity) fail('not_connected', 'bot not connected')
+    if (encoding !== 'rle' && encoding !== 'flat') fail('bad_args', 'encoding must be "rle" or "flat"')
+
+    const hasSec = cx !== undefined || cy !== undefined || cz !== undefined
+    const hasPos = x !== undefined || y !== undefined || z !== undefined
+    if (hasSec && hasPos) fail('bad_args', 'pass either (cx, cy, cz) or (x, y, z / pos), not both')
+
+    const me = s.bot.entity.position
+    let scx, scy, scz
+    if (hasSec) {
+      scx = strictInteger(cx, 'cx', 'get_section')
+      scy = strictInteger(cy, 'cy', 'get_section')
+      scz = strictInteger(cz, 'cz', 'get_section')
+    } else if (hasPos) {
+      const bx = strictCoordinate(x, 'x', 'get_section')
+      const by = strictCoordinate(y, 'y', 'get_section')
+      const bz = strictCoordinate(z, 'z', 'get_section')
+      scx = Math.floor(Math.floor(bx) / 16)
+      scy = Math.floor(Math.floor(by) / 16)
+      scz = Math.floor(Math.floor(bz) / 16)
+    } else {
+      scx = Math.floor(Math.floor(me.x) / 16)
+      scy = Math.floor(Math.floor(me.y) / 16)
+      scz = Math.floor(Math.floor(me.z) / 16)
+    }
+
+    const minY = typeof s.bot.game?.minY === 'number' ? s.bot.game.minY : -64
+    const height = typeof s.bot.game?.height === 'number' ? s.bot.game.height : 384
+    const minCy = Math.floor(minY / 16)
+    const maxCy = Math.floor((minY + height - 1) / 16)
+    if (scy < minCy || scy > maxCy) {
+      fail('bad_args', `section cy ${scy} out of world height bounds [${minCy}, ${maxCy}]`)
+    }
+
+    const botCx = Math.floor(Math.floor(me.x) / 16)
+    const botCz = Math.floor(Math.floor(me.z) / 16)
+    if (Math.max(Math.abs(scx - botCx), Math.abs(scz - botCz)) > MAX_SECTION_RANGE) {
+      fail('out_of_range', `section (${scx}, ${scy}, ${scz}) is beyond max chunk range ${MAX_SECTION_RANGE} from bot chunk (${botCx}, ${botCz})`)
+    }
+
+    // 温和限流（单 bot 每秒最多 20 次），允许瞬时拉取周边 3×3×2 区块段，同时防止死循环打满网关与隧道
+    const now = Date.now()
+    const hist = s._sectionCallTimes || (s._sectionCallTimes = [])
+    while (hist.length && now - hist[0] >= SECTION_RATE_WINDOW_MS) hist.shift()
+    if (hist.length >= SECTION_RATE_MAX) {
+      const retryMs = Math.max(1, SECTION_RATE_WINDOW_MS - (now - hist[0]))
+      fail('rate_limited', `get_section is limited to ${SECTION_RATE_MAX} requests per second (retry in ${retryMs}ms)`, { retry_after_ms: retryMs })
+    }
+    hist.push(now)
+
+    return readSectionExposed(s, scx, scy, scz, { encoding })
   },
 
   // ---------- actions ----------
@@ -4014,6 +4219,6 @@ function readinessError(session) {
 }
 
 // window_view 会走路并打开界面，要占动作锁，所以不放进只读集合
-const READONLY = new Set(['status', 'inventory', 'find_blocks', 'get_entities', 'events', 'advancements', 'get_block', 'stop', 'connect', 'disconnect', 'posture', 'look'])
+const READONLY = new Set(['status', 'inventory', 'find_blocks', 'get_entities', 'events', 'advancements', 'get_block', 'get_section', 'stop', 'connect', 'disconnect', 'posture', 'look'])
 
-module.exports = { configure, Session, sessions, api, READONLY, ApiError, fail, fmt, log, sleep, patchBrokenPickaxeMaterials, scanExposed, createSafeGoto, createMovements, selectBestHarvestTool, weaponScore, compareWeapons, selectAttackWeapon, hasLocalPhysicsChunks, readinessError }
+module.exports = { configure, Session, sessions, api, READONLY, ApiError, fail, fmt, log, sleep, patchBrokenPickaxeMaterials, scanExposed, readSectionExposed, createSafeGoto, createMovements, selectBestHarvestTool, weaponScore, compareWeapons, selectAttackWeapon, hasLocalPhysicsChunks, readinessError }
