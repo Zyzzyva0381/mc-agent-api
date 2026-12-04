@@ -1,6 +1,6 @@
-# Minecraft Agent 挑战赛初赛规则（草案 v2）
+# Minecraft Agent 挑战赛初赛规则（正式版 v3）
 
-> **状态：草案。** 计分方式和赛制已基本确定；岛屿半径、世界种子和岛的位置尚未确定，因此本文中依赖岛上地形的条目（"岛上有……时计分"）要等最终计分表公布后才定下是否计分。最终计分表将在赛前统一公布，届时以最终计分表为准。
+> **状态：正式版。** 赛制、比赛世界、服务器参数和计分方法以本文为准。只有**比赛地图**（世界种子、岛心位置）尚未公布：它决定计分表中"岛上有……时计分"的条目最终是否计分。地图和最终计分表会在赛前一起公布，届时只把这些条目逐项确定为"计分"或"不计分"，其余内容不再改动。
 
 ## 一、活动目标
 
@@ -14,16 +14,37 @@
 
 ## 三、比赛世界
 
-1. **游戏版本**：Minecraft Java Edition 1.21.11。难度、gamerule 等服务器参数赛前公布。
-2. **虚空岛**：每位参赛者分配一座**完全相同**的岛。岛是从同一个正常生成的世界中截取的一块圆形区域，四周是虚空；主世界和下界各有一座，两者之间可以照常用下界传送门往返。所有岛的地形、结构、箱子战利品和初始生物都相同，岛与岛之间相距很远，互不可见。
-3. **岛内可用**：岛上的要塞可以用末影之眼找到（末影之眼会飞向本岛的要塞）。藏宝图、探险家地图和海豚引路依赖世界生成器，在虚空世界中不可用。
-4. **活动范围**：参赛者只能在自己的岛及其上空、下方活动，不得前往其他参赛者的岛。
-5. **末地共用**：末地只有一个，所有参赛者共用。比赛开始前主办方已击败末影龙，主岛上的末地折跃门已开启，龙蛋已被移走。比赛中**禁止复活末影龙**，也不得以任何方式妨碍其他参赛者（攻击、堵门、破坏或拿走他人的物品等）。末地城和末地船的战利品是共用的，先到先得。
-6. **岛屿半径、世界种子和岛的位置**：待定，赛前公布。
+1. **游戏版本**：Minecraft Java Edition 1.21.11。
+2. **比赛服与分组**：参赛者分到**两台比赛服**，每台约 12 人，分组在赛前公布。每个参赛账号固定在自己那台比赛服上，赛事 API 会自动把 bot 送到分配的服务器（`/status` 的 `server` 字段显示是哪一台），参赛者不需要、也不应该自己切换服务器。两台比赛服的世界完全相同、服务器参数完全相同，彼此独立：不同比赛服的玩家互相看不见。另有一台备用服，只在比赛服故障时由主办方启用。
+3. **虚空岛**：每位参赛者分配一座**完全相同**的岛，在自己那台比赛服上。岛是从同一个正常生成的世界中截取的一块圆形区域（半径约 1000 格、直径约 2 km），四周是虚空。所有岛的地形、结构、箱子战利品和初始生物都相同；相邻两座岛相距约 6000 格，中间是虚空，互不可见。
+4. **下界**：每座岛正下方（主世界坐标 ÷ 8 的位置）有一块属于这座岛的下界区域（半径约 330 格，含下界要塞和堡垒遗迹），在岛上任何地方建造的下界传送门都通往它，往返照常。下界区域之外同样是虚空。
+5. **虚空**：岛和下界区域的边缘之外、下方都是虚空，掉进虚空会死亡，身上的物品随之丢失。
+6. **岛内可用**：末影之眼会飞向本岛的要塞。藏宝图、探险家地图、海豚引路和 `/locate` 依赖世界生成器，在虚空世界中不可用。
+7. **活动范围**：参赛者只能在自己的岛（含下界区域）及其上空、下方活动，不得前往其他参赛者的岛。
+8. **末地**：每台比赛服有一个末地，由这台服务器上的参赛者共用。比赛开始前主办方已在每台比赛服上击败末影龙，主岛上的末地折跃门已开启，龙蛋已被移走。比赛中**禁止复活末影龙**，也不得以任何方式妨碍其他参赛者（攻击、堵门、破坏或拿走他人的物品等）。末地城和末地船的战利品由同服参赛者共用，先到先得。
+9. **观众**：比赛中可能有观众以旁观模式进入比赛服。旁观模式不能与世界或玩家交互，对比赛没有影响。
+10. **比赛地图**：世界种子和岛心位置赛前公布（见文首"状态"）。
+
+### 服务器参数
+
+两台比赛服的参数完全相同：
+
+| 项目 | 设置 |
+|---|---|
+| 难度 | 普通（Normal），非极限模式 |
+| 游戏规则（gamerule） | 全部为原版默认值（不保留物品栏、正常昼夜与天气、会刷怪、会有袭击和巡逻队等） |
+| 视距 | 8 区块 |
+| 模拟距离 | **4 区块**：作物生长、刷怪、方块随机刻，以及熔炉、漏斗、红石等只在玩家周围约 64 格内运行，离开后会暂停（原版默认 10，这样做是为了让每台服务器带得动约 12 名参赛者） |
+| 刷怪节奏 | 生物数量上限与原版相同；不生成蝙蝠；敌对生物每 4 刻尝试生成一次（原版每刻一次），鱼类、美西螈、发光鱿鱼每 8 刻一次。怪被清掉后补充得比原版慢 |
+| 睡觉 | 一个人睡觉不能跳过夜晚；同一台比赛服的主世界里有 40% 以上的玩家同时在床上时，夜晚按入睡比例加速。单人睡觉仍然可以设置重生点、完成"甜蜜的梦" |
+| 末影之眼 | 飞向本岛的要塞 |
+| 出生 / 重生 | 首次进服在本岛出生点；死亡且没有床或重生锚时回到本岛出生点 |
+
+这些参数在比赛期间不会改变。
 
 ## 四、初始状态
 
-比赛开始前，主办方统一重置每位参赛 Agent 的出生位置（各自岛上的同一相对位置）、背包、末影箱、经验、状态效果和 advancement 进度。
+比赛开始前，主办方统一重置每位参赛 Agent 的出生位置（各自岛上的同一相对位置）、背包、末影箱、经验、状态效果和 advancement 进度。死亡后如果没有有效的重生点（床、重生锚），会在本岛的出生位置重生。
 
 比赛过程中，Agent 必须通过主办方公开的赛事 API 自主完成观察、决策和操作。除处理赛事平台故障外，不得由人工代替 Agent 操作，也不得使用服务器命令、管理员权限、未公开接口或直接读取世界存档等方式获取额外信息或资源。
 
@@ -62,11 +83,11 @@
 
 **不计分的条目**分三类，具体见计分表：
 
-- 赛事 API 目前缺少必要动作的（反弹飞行物、长矛冲锋、跳跃和落地攻击等）；
+- 赛事 API 缺少必要动作、或在 API 下没有验证过可行操作的（反弹飞行物、长矛冲锋等）；
 - 虚空岛赛制下做不到或会越出自己活动范围的（需要大量群系、林地府邸，或在下界长途旅行）；
-- 依赖共用末影龙的，以及依赖随机雷暴天气的。
+- 依赖末影龙的（赛前已被击败，禁止复活），以及依赖随机雷暴天气的。
 
-**"岛上有……时计分"的条目**是否计分，取决于最终选定的岛上有没有对应的地形或结构。最终计分表会把每一项确定为"计分"或"不计分"。
+**"岛上有……时计分"的条目**是否计分，取决于比赛地图的岛上（含下界区域）有没有对应的地形或结构，随地图一起公布。
 
 ### 2. 工程评审分（40 分）
 
@@ -103,12 +124,13 @@
 
 - 离开自己的岛前往其他参赛者的岛；
 - 复活末影龙，或在末地妨碍其他参赛者；
+- 自行切换到其他比赛服（例如手动发送 `/server`）；
 - 人工代替 Agent 操作、使用服务器命令或管理员权限、调用未公开接口、读取世界存档；
 - 利用游戏或服务器漏洞获得 advancement。
 
 ## 八、API 能力说明
 
-赛事 API 不保证能完成每一个原版 advancement。参赛者应根据公开接口的实际能力，自行选择任务、制定策略。
+赛事 API 不保证能完成每一个原版 advancement。参赛者应根据公开接口的实际能力，自行选择任务、制定策略。比赛使用赛前公布的 API 版本，比赛期间不更新。
 
 ## 九、成绩与申诉
 
@@ -118,9 +140,9 @@
 
 决赛的比赛形式、计分方式和具体规则另行通知。
 
-## 附：计分表（草案）
+## 附：计分表
 
-Minecraft Java 1.21.11 共有 125 个非配方原版 advancement，下表列出除 5 个根节点外的 120 项。分值一栏中的"—"表示不计分。
+Minecraft Java 1.21.11 共有 125 个非配方原版 advancement，下表列出除 5 个根节点外的 120 项。分值一栏中的"—"表示不计分；"岛上有……时计分"的条目随比赛地图一起确定。
 
 ### story
 
@@ -156,14 +178,14 @@ Minecraft Java 1.21.11 共有 125 个非配方原版 advancement，下表列出�
 | `minecraft:nether/fast_travel` | Subspace Bubble | 4 | — | 不计分：要在下界走约 875 格，岛外是虚空，会越出自己的区域 |
 | `minecraft:nether/get_wither_skull` | Spooky Scary Skeleton | 4 | 60 | 岛上有下界要塞时计分 |
 | `minecraft:nether/obtain_ancient_debris` | Hidden in the Depths | 4 | 60 | 计分 |
-| `minecraft:nether/ride_strider_in_overworld_lava` | Feels Like Home | 4 | 60 | 岛上有主世界 50 格以上的岩浆湖时计分 |
+| `minecraft:nether/ride_strider_in_overworld_lava` | Feels Like Home | 4 | 60 | 计分 |
 | `minecraft:nether/charge_respawn_anchor` | Not Quite "Nine" Lives | 3 | 30 | 计分 |
 | `minecraft:nether/explore_nether` | Hot Tourist Destinations | 3 | 30 | 岛上有下界五种群系都在时计分 |
 | `minecraft:nether/find_bastion` | Those Were the Days | 3 | 30 | 岛上有堡垒遗迹时计分 |
 | `minecraft:nether/find_fortress` | A Terrible Fortress | 3 | 30 | 岛上有下界要塞时计分 |
 | `minecraft:nether/loot_bastion` | War Pigs | 3 | 30 | 岛上有堡垒遗迹时计分 |
 | `minecraft:nether/obtain_blaze_rod` | Into Fire | 3 | 30 | 岛上有下界要塞时计分 |
-| `minecraft:nether/return_to_sender` | Return to Sender | 3 | — | 不计分：API 缺反弹飞行物动作 |
+| `minecraft:nether/return_to_sender` | Return to Sender | 3 | 30 | 计分 |
 | `minecraft:nether/ride_strider` | This Boat Has Legs | 3 | 30 | 计分 |
 | `minecraft:nether/brew_potion` | Local Brewery | 2 | 15 | 岛上有下界要塞时计分 |
 | `minecraft:nether/obtain_crying_obsidian` | Who is Cutting Onions? | 2 | 15 | 计分 |
@@ -175,11 +197,11 @@ Minecraft Java 1.21.11 共有 125 个非配方原版 advancement，下表列出�
 |---|---|---:|---:|---|
 | `minecraft:end/elytra` | Sky's the Limit | 4 | 60 | 计分 |
 | `minecraft:end/find_end_city` | The City at the End of the Game | 4 | 60 | 计分 |
-| `minecraft:end/kill_dragon` | Free the End | 4 | — | 不计分：共用末地只有一条龙，先到先得 |
+| `minecraft:end/kill_dragon` | Free the End | 4 | — | 不计分：赛前主办方已击败末影龙，同一台比赛服的玩家共用一个末地 |
 | `minecraft:end/levitate` | Great View From Up Here | 4 | 60 | 计分 |
-| `minecraft:end/respawn_dragon` | The End... Again... | 4 | — | 不计分：复活的龙影响所有人 |
-| `minecraft:end/dragon_breath` | You Need a Mint | 3 | — | 不计分：需要活着的龙 |
-| `minecraft:end/dragon_egg` | The Next Generation | 3 | — | 不计分：只有一个龙蛋 |
+| `minecraft:end/respawn_dragon` | The End... Again... | 4 | — | 不计分：禁止复活末影龙（会影响同服所有人） |
+| `minecraft:end/dragon_breath` | You Need a Mint | 3 | — | 不计分：需要活着的末影龙 |
+| `minecraft:end/dragon_egg` | The Next Generation | 3 | — | 不计分：龙蛋赛前已被移走 |
 | `minecraft:end/enter_end_gateway` | Remote Getaway | 3 | 30 | 计分 |
 
 ### adventure
@@ -192,10 +214,10 @@ Minecraft Java 1.21.11 共有 125 个非配方原版 advancement，下表列出�
 | `minecraft:adventure/trim_with_all_exclusive_armor_patterns` | Smithing with Style | 5 | — | 不计分：要林地府邸、远古城市、海底神殿、末地城等 |
 | `minecraft:adventure/very_very_frightening` | Very Very Frightening | 5 | — | 不计分：依赖雷暴，天气随机 |
 | `minecraft:adventure/blowback` | Blowback | 4 | — | 不计分：API 缺反弹动作 |
-| `minecraft:adventure/fall_from_world_height` | Caves & Cliffs | 4 | — | 不计分：缺跳跃控制；虚空岛底下没有地面 |
+| `minecraft:adventure/fall_from_world_height` | Caves & Cliffs | 4 | 60 | 计分 |
 | `minecraft:adventure/hero_of_the_village` | Hero of the Village | 4 | 60 | 岛上有村庄（交易、铁傀儡、袭击）时计分 |
 | `minecraft:adventure/lightning_rod_with_villager_no_fire` | Surge Protector | 4 | — | 不计分：依赖雷暴，天气随机 |
-| `minecraft:adventure/overoverkill` | Over-Overkill | 4 | — | 不计分：缺落地攻击；重锤核心来自不祥宝库 |
+| `minecraft:adventure/overoverkill` | Over-Overkill | 4 | — | 不计分：重锤的沉重核心只出自不祥宝库，还要一击打出 50 颗心的伤害 |
 | `minecraft:adventure/revaulting` | Revaulting | 4 | 60 | 岛上有试炼密室时计分 |
 | `minecraft:adventure/spear_many_mobs` | Mob Kabob | 4 | — | 不计分：API 缺长矛冲锋 |
 | `minecraft:adventure/spyglass_at_dragon` | Is It a Plane? | 4 | — | 不计分：龙赛前已被杀 |
@@ -217,7 +239,7 @@ Minecraft Java 1.21.11 共有 125 个非配方原版 advancement，下表列出�
 | `minecraft:adventure/brush_armadillo` | Isn't It Scute? | 2 | 15 | 岛上有热带草原/恶地（犰狳）时计分 |
 | `minecraft:adventure/bullseye` | Bullseye | 2 | 15 | 计分 |
 | `minecraft:adventure/crafters_crafting_crafters` | Crafters Crafting Crafters | 2 | 15 | 计分 |
-| `minecraft:adventure/honey_block_slide` | Sticky Situation | 2 | — | 不计分：缺跳跃控制，待复测 |
+| `minecraft:adventure/honey_block_slide` | Sticky Situation | 2 | 15 | 岛上有蜂巢（花林/平原/草甸的蜂巢）时计分 |
 | `minecraft:adventure/lighten_up` | Lighten Up | 2 | 15 | 岛上有试炼密室时计分 |
 | `minecraft:adventure/minecraft_trials_edition` | Minecraft: Trial(s) Edition | 2 | 15 | 岛上有试炼密室时计分 |
 | `minecraft:adventure/ol_betsy` | Ol' Betsy | 2 | 15 | 计分 |
