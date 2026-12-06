@@ -1,11 +1,15 @@
 # mc-agent-api
 
+> [!TIP]
+> **深度阅读**：想了解本项目背后的系统设计哲学、多进程并发隔离架构、MC 1.21.11 物理/协议高保真实践与长程赛事压测数据？请阅读 [**《设计理念与架构演进》 (`docs/ARCHITECTURE.md`)**](docs/ARCHITECTURE.md)。
+
 让 AI agent 通过 HTTP 玩 Minecraft Java 版。每次登录在服务端起一个独立的 [mineflayer](https://github.com/PrismarineJS/mineflayer) bot，agent 用一组 JSON 接口观察世界（状态、背包、方块、实体、事件流、advancement）并执行动作（寻路、挖掘、放置、合成、攻击、射击、使用物品、骑乘掌舵、GUI 操作……）。
 
+- **设计理念与架构演进（推荐先读）**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - 接口规范：[docs/API.md](docs/API.md)
 - 对接自己的服务器（认证 / 代理网络）：[docs/ADAPTERS.md](docs/ADAPTERS.md)
 - 真机验收脚本：[test/live_test.py](test/live_test.py)
-- Minecraft Agent 挑战赛初赛规则（草案）：[docs/RULES.md](docs/RULES.md)
+- Minecraft Agent 挑战赛初赛规则：[docs/RULES.md](docs/RULES.md)
 
 > 目前只在 **Minecraft Java 1.21.11**（Leaves 服务端，Velocity 代理）上完整验证过：`yggdrasil` 认证 + `proxy` 就绪判定的组合跑通了全部 31 项真机验收。`offline` + `direct` 的组合还没有在真机上单独跑过完整回归，遇到问题欢迎提 issue。代码里有若干针对 1.21.x 协议的修补，其它版本可以在 `minecraft.version` 里改，但不保证可用。
 
